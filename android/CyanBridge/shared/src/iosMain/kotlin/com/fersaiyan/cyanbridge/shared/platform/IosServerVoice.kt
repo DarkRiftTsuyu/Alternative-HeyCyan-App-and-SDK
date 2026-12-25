@@ -89,6 +89,7 @@ internal object IosServerVoice {
         val sound = audio?.let { AVAudioPlayer(data = it.toNSData(), error = null) }
         if (sound == null || !sound.prepareToPlay() || !sound.play()) {
             PlatformLogger.w(TAG, "The iPhone says this one (${if (audio == null) "no sound from the server" else "the sound did not play"})")
+            IosServerButton.report("voice", if (audio == null) "no sound from the server" else "did not play")
             open--
             IosChatPlatform.speakCounted(piece.text) // The synthesizer's delegate reports its end.
             delay(300)
@@ -97,6 +98,7 @@ internal object IosServerVoice {
         }
         player = sound
         IosQuestionLatency.utteranceStarted(piece.text)
+        IosServerButton.report("voice", "plays on ${IosChatPlatform.currentOutputName()} / ${IosBackgroundExecution.stateName}")
         while (sound.playing) {
             IosChatPlatform.speechProgress()
             delay(POLL_MS)

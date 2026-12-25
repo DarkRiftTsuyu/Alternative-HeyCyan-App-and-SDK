@@ -65,3 +65,24 @@ jobs:
           name: build-log
           path: ${{ runner.temp }}/build.log
           retention-days: 3
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          lfs: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: The glasses' microphone
+        run: |
+          cd android/CyanBridge
+          sed -i -e 's/-Xmx8g/-Xmx5g/' -e 's/-Xmx6g/-Xmx3g/' gradle.properties
+          echo "sdk.dir=$ANDROID_HOME" >> local.properties
+          T=$(./gradlew -q :shared:tasks --all | grep -oE '^test[A-Za-z]*(HostTest|DebugUnitTest)\b' | head -1); echo "task $T"
+          ./gradlew ":shared:$T" --tests '*AimbMicrophoneTest*' --tests '*PacketMicrophoneStreamTest*'

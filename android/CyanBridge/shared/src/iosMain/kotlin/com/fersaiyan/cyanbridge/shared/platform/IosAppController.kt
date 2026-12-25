@@ -335,7 +335,8 @@ internal class IosAppController {
             }
         },
         // The follow-up window: the shared setting (Settings, or "ligar/desligar continuação").
-        followUps = com.fersaiyan.cyanbridge.shared.assistant.SpokenFollowUps::enabled,
+        // After a press of the glasses' button only the next press opens their microphone again.
+        followUps = { com.fersaiyan.cyanbridge.shared.assistant.SpokenFollowUps.enabled() && !IosServerButton.startedTurn },
         setFollowUps = com.fersaiyan.cyanbridge.shared.assistant.SpokenFollowUps::setEnabled,
         // SMART photo questions (Android ImageQuestionFlow): the decision flow with the photo when a model hears audio.
         photoQuestions = spokenQuestions,
@@ -581,7 +582,17 @@ internal class IosAppController {
         IosPromptCacheBench.runIfRequested(scope)
         SharedRecordingsHooks.provider = meetingRecorder
         // The AI button of glasses without a known protocol (GlassesButtonListener.swift).
-        IosServerButton.register(busy = { assistant.isBusy }, glasses = { bleManager.connectedDeviceMac.value })
+        IosServerButton.register(
+            busy = { assistant.isBusy },
+            glasses = { bleManager.connectedDeviceMac.value },
+            askPressed = {
+                // iOS gives a woken app about 10 s; this asks for the rest of the turn.
+                IosBackgroundExecution.holdTurn("Glasses button", scope) { assistant.isBusy }
+                if (assistant.isBusy) assistant.stop()
+                IosQuestionLatency.begin("wake", platformElapsedRealtimeMillis())
+                assistant.askByVoice()
+            },
+        )
         // Siri, Shortcuts and the Action button (CyanBridgeIntents.swift).
         IosIntentActions.register(
             IosAssistantActions(

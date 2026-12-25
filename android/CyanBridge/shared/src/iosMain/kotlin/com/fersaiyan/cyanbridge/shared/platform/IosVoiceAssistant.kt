@@ -512,8 +512,14 @@ object IosVoiceQuestion {
     ): Capture? {
         IosGlassesVoiceStream.awaitPhotoTransfer(PHOTO_WAIT_MS)
         IosRecordingGuard.usePlaybackRoute()
-        if (LISTENING_TONE && playListeningTone()) delay(TONE_MS + TONE_TO_CUE_MS)
-        if (cue != null) speakCueInBackground(cue) else delay(BACKGROUND_CUE_TAIL_MS)
+        val pressed = IosServerButton.pressWaiting
+        if (pressed) {
+            // The user already speaks: the button opened the microphone.
+            IosServerButton.report("sound", if (IosChatPlatform.isSessionActive) "ready" else "refused ${IosChatPlatform.lastActivationError}")
+        } else {
+            if (LISTENING_TONE && playListeningTone()) delay(TONE_MS + TONE_TO_CUE_MS)
+            if (cue != null) speakCueInBackground(cue) else delay(BACKGROUND_CUE_TAIL_MS)
+        }
         val buffers = Channel<ShortArray>(Channel.UNLIMITED)
         val words = recognizer?.let { LiveWords(it, onDevice = !onDeviceRecognitionUnavailable) }
         try {
@@ -575,6 +581,12 @@ object IosVoiceQuestion {
                 "${recorder.summary()} | words=\"${words?.text.orEmpty().take(80)}\""
             PlatformLogger.i(TAG, summary)
             IosQuestionLatency.step("capture ended by $endedBy")
+            if (pressed) {
+                IosServerButton.report(
+                    "heard",
+                    "speech ${recorder.heardSpeech} / ${words?.text.orEmpty().length} letters / ${platformElapsedRealtimeMillis() - startedAt} ms / $endedBy",
+                )
+            }
             return Capture(
                 pcm = recorder.pcm(),
                 energySpeech = recorder.heardSpeech,

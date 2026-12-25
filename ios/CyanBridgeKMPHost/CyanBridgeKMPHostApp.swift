@@ -67,6 +67,7 @@ final class CyanBridgeAppDelegate: NSObject, UIApplicationDelegate {
         // app: Bluetooth must be up again now, before any view. The bridges are registered in CyanBridgeKMPHostApp.init.
         if launchOptions?[.bluetoothCentrals] != nil || application.applicationState == .background {
             IosAppHostKt.restoreGlassesAfterRelaunch()
+            GlassesButtonListener.shared.start()
         }
         return true
     }

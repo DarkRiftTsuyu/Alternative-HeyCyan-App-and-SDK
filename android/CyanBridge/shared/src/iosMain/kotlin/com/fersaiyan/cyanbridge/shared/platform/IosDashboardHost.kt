@@ -128,6 +128,7 @@ internal class IosDashboardHost(
 
     /** Test voice: Android's setup dialog (and the glasses' cue) first when the local model isn't ready. */
     override fun askVoiceQuestion() {
+        IosServerButton.startedTurn = false
         if (IosAssistantSetupGate.showIfBlocked(IosQuestionKind.VOICE) { block -> scope.launch { block() } }) return
         assistant.askByVoice()
     }

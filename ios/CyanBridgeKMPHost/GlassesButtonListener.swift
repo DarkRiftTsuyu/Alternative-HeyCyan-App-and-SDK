@@ -4,9 +4,11 @@ import CyanBridgeShared
 import MediaPlayer
 import UIKit
 
-/// Hears the AI button of glasses the app has no protocol for, while the app is on screen:
-/// - as a media key (play/pause, next, previous): iOS gives those to the app that is playing, so silence plays in a loop;
-/// - as a raw Bluetooth message, on a link of its own next to the app's. IosServerButton decides which message is the button.
+/// Hears the AI button of glasses the app has no protocol for:
+/// - AIMB glasses: their own Bluetooth messages (C5A2), on a link of its own next to the app's. iOS wakes the app for
+///   those, so this works with the screen off. IosServerButton starts the question and hears it through the glasses;
+/// - other glasses, only while the app is on screen: as a media key (iOS gives those to the app that is playing, so
+///   silence plays in a loop), or as a raw Bluetooth message. IosServerButton decides which message is the button.
 /// Only with the user's own server (IosServerButton.isActive). It never plays over other audio and never writes to the glasses.
 @MainActor
 final class GlassesButtonListener: NSObject {
@@ -20,6 +22,10 @@ final class GlassesButtonListener: NSObject {
 
     private var central: CBCentralManager?
     private var glasses: CBPeripheral?
+    /// The linked glasses have the characteristic whose messages are known: no media keys, no silence.
+    private var knowsButton = false
+    private static let button = CBUUID(string: "C5A2")
+    private static let lastGlasses = "yukiButtonGlasses"
     private var scanUntil = Date.distantPast
     private var nextLook = Date.distantPast
     private var seen: [String: Date] = [:]
@@ -27,7 +33,7 @@ final class GlassesButtonListener: NSObject {
     private var sentInWindow = 0
 
     private static let commonServices = [
-        "180A", "180F", "1812", "1800", "1801", "FFF0", "FFE0", "FEE7", "FEE0", "FF00", "FFB0", "FF10", "AE00", "AE30", "AF30",
+        "180A", "180F", "1812", "1800", "1801", "FFF0", "FFE0", "FEE7", "FEE0", "FF00", "FFB0", "FF10", "C5A0", "AE00", "AE30", "AF30",
         "7905FFF0-B5CE-4E99-A40F-4B1E122D00D0", "6E40FFF0-B5A3-F393-E0A9-E50E24DCCA9E",
         "6E400001-B5A3-F393-E0A9-E50E24DCCA9E", "DE5BF728-D711-4E47-AF26-65E3012A5DC7",
     ].map { CBUUID(string: $0) }
@@ -54,14 +60,19 @@ final class GlassesButtonListener: NSObject {
                 me.report("audio", type == 1 ? "interruption began" : "interruption ended")
             }
         }
+        // Launched in the background for the glasses: iOS hands the link back only if Bluetooth is asked for at once.
+        tick()
     }
 
     private func tick() {
-        guard UIApplication.shared.applicationState == .active, IosServerButton.shared.isActive() else {
+        let active = UIApplication.shared.applicationState == .active
+        let mine = IosServerButton.shared.isActive()
+        if mine { lookForGlasses(scan: active) }
+        guard active, mine else {
             stopSilence(release: UIApplication.shared.applicationState == .background)
             return
         }
-        lookForGlasses()
+        if knowsButton { return stopSilence(release: !IosServerButton.shared.isBusy()) }
         if IosServerButton.shared.isBusy() {
             stopSilence(release: false)
             quietSince = Date()
@@ -124,7 +135,7 @@ final class GlassesButtonListener: NSObject {
     private func key(_ name: String) {
         report("media", name)
         // Glasses often send "pause" by themselves when a question or its answer ends.
-        guard silence != nil, Date().timeIntervalSince(lastKey) > 1.5, !IosServerButton.shared.isBusy() else { return }
+        guard !knowsButton, silence != nil, Date().timeIntervalSince(lastKey) > 1.5, !IosServerButton.shared.isBusy() else { return }
         lastKey = Date()
         stopSilence(release: false)
         quietSince = Date().addingTimeInterval(3)
@@ -144,8 +155,11 @@ final class GlassesButtonListener: NSObject {
 
     // MARK: Bluetooth
 
-    private func lookForGlasses() {
-        if central == nil { central = CBCentralManager(delegate: self, queue: .main) }
+    private func lookForGlasses(scan: Bool) {
+        if central == nil {
+            // iOS keeps the link when it ends the app to free memory, and starts the app again for the next press.
+            central = CBCentralManager(delegate: self, queue: .main, options: [CBCentralManagerOptionRestoreIdentifierKey: "yuki.button"])
+        }
         guard let central, central.state == .poweredOn else { return }
         if central.isScanning, Date() > scanUntil { central.stopScan() }
         if let glasses, glasses.state == .connected || glasses.state == .connecting { return }
@@ -158,6 +172,11 @@ final class GlassesButtonListener: NSObject {
         if let near = central.retrieveConnectedPeripherals(withServices: Self.commonServices).first(where: { Self.isGlasses($0.name) }) {
             return link(near)
         }
+        if let id = UserDefaults.standard.string(forKey: Self.lastGlasses).flatMap(UUID.init(uuidString:)),
+           let known = central.retrievePeripherals(withIdentifiers: [id]).first {
+            return link(known)
+        }
+        guard scan else { return }
         scanUntil = Date().addingTimeInterval(12)
         central.scanForPeripherals(withServices: nil)
     }
@@ -167,8 +186,9 @@ final class GlassesButtonListener: NSObject {
     private func link(_ peripheral: CBPeripheral) {
         central?.stopScan()
         glasses = peripheral
+        knowsButton = false
         peripheral.delegate = self
-        central?.connect(peripheral)
+        central?.connect(peripheral) // Has no time limit: iOS connects once the glasses are near, also in the background.
     }
 
     private func heard(_ characteristic: String, _ data: Data) {
@@ -192,7 +212,24 @@ final class GlassesButtonListener: NSObject {
 
 extension GlassesButtonListener: @preconcurrency CBCentralManagerDelegate, @preconcurrency CBPeripheralDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        if central.state != .poweredOn { glasses = nil }
+        guard central.state == .poweredOn else {
+            glasses = nil
+            knowsButton = false
+            return
+        }
+        // Given back by iOS after a relaunch.
+        if let glasses, glasses.state == .connected { glasses.discoverServices(nil) }
+    }
+
+    func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
+        guard let kept = (dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral])?.first else { return }
+        glasses = kept
+        kept.delegate = self
+        knowsButton = Self.hasButton(kept)
+    }
+
+    private static func hasButton(_ peripheral: CBPeripheral) -> Bool {
+        (peripheral.services ?? []).contains { ($0.characteristics ?? []).contains { $0.uuid == button } }
     }
 
     func centralManager(
@@ -204,14 +241,16 @@ extension GlassesButtonListener: @preconcurrency CBCentralManagerDelegate, @prec
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         report("link", "connected " + (peripheral.name ?? "?"))
+        UserDefaults.standard.set(peripheral.identifier.uuidString, forKey: Self.lastGlasses)
         peripheral.discoverServices(nil)
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) { glasses = nil }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        glasses = nil
         report("link", "lost")
+        // At once: a suspended app gets no later chance.
+        if IosServerButton.shared.isActive() { link(peripheral) } else { glasses = nil }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
@@ -221,12 +260,18 @@ extension GlassesButtonListener: @preconcurrency CBCentralManagerDelegate, @prec
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         let found = service.characteristics ?? []
         report("service", service.uuid.uuidString + ": " + found.map { "\($0.uuid.uuidString)/\($0.properties.rawValue)" }.joined(separator: " "))
+        if found.contains(where: { $0.uuid == Self.button }) { knowsButton = true }
         for one in found where one.properties.contains(.notify) || one.properties.contains(.indicate) {
             peripheral.setNotifyValue(true, for: one)
         }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        if error == nil, let data = characteristic.value { heard(characteristic.uuid.uuidString, data) }
+        guard error == nil, let data = characteristic.value else { return }
+        if characteristic.uuid == Self.button, IosServerButton.shared.message(data: data) {
+            if IosServerButton.shared.isBusy() { stopSilence(release: false) }
+            return
+        }
+        heard(characteristic.uuid.uuidString, data)
     }
 }
