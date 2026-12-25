@@ -306,6 +306,25 @@ class GlassesAssistant(
         startQuestion { answerImageQuestion(image) }
     }
 
+    /** A question that is already words; [aboutPhoto]: about one new photo of the glasses. */
+    fun askText(question: String, aboutPhoto: Boolean) = startQuestion {
+        dropPendingImageQuestion()
+        voice.usePlaybackRoute()
+        if (!aboutPhoto) {
+            answerTranscript(question)
+        } else {
+            val hooks = glassesHooks()
+            if (!answerWithQuestionPhoto(question, question, hooks)) sayPhotoFailed(hooks)
+        }
+    }
+
+    /** Says [text] as an answer. */
+    fun sayText(text: String) = startQuestion {
+        dropPendingImageQuestion()
+        voice.usePlaybackRoute()
+        speakAnswer { text }
+    }
+
     fun askByVoice() = startQuestion {
         val flow = spokenQuestions()
         if (flow != null) {

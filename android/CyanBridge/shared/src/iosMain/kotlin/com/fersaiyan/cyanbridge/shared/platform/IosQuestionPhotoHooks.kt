@@ -28,10 +28,11 @@ internal class IosQuestionPhotoHooks(
     private val photoProblem: () -> String? = { null },
     val photoWhileListening: Boolean = true,
     private val timeoutMs: Long = PHOTO_TIMEOUT_MS,
+    private val wantsPhoto: (String) -> Boolean = ::questionWantsPhoto,
 ) : AssistantGlassesHooks {
     override fun photoQuestionIs(ask: String) = IosQuestionPhotoPrefetch.hintQuestion(ask)
 
-    override fun wantsPhotoFor(question: String): Boolean = questionWantsPhoto(question)
+    override fun wantsPhotoFor(question: String): Boolean = wantsPhoto(question)
 
     override fun canTakeQuestionPhoto(): Boolean = SMART_SPOKEN_QUESTIONS
 

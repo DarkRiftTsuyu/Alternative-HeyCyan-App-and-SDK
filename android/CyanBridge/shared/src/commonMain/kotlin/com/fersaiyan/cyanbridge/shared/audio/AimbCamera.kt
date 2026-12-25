@@ -7,8 +7,8 @@ import kotlinx.coroutines.delay
  * The camera of AIMB glasses (AIMB-G9, 2026-12-25). Asked for an AI photo, they send the JPEG over Bluetooth on C5A2 in
  * numbered pieces: group 3 type 4 announces it (or takes it back), type 5 is a piece, type 6 the end with its CRC-32.
  *
- * Only four requests are ever written (characteristic C5A1): leave the AI voice mode, take an AI photo, send these pieces
- * again, picture received. Main thread only.
+ * For a photo four requests are written (characteristic C5A1): leave the AI voice mode, take an AI photo, send these pieces
+ * again, picture received; the user's server may add those of [AimbPlan.mayWrite]. Main thread only.
  */
 class AimbCamera(
     private val clock: () -> Long = ::platformElapsedRealtimeMillis,
@@ -31,6 +31,9 @@ class AimbCamera(
     private var waiting = false
     private var finished: ByteArray? = null
     private var cancelled = false
+
+    /** What the server says about the photo. */
+    var plan = AimbPlan()
 
     /** Why the last photo failed, without anything of the picture (for the log); null when it did not. */
     var problem: String? = null
@@ -104,6 +107,10 @@ class AimbCamera(
     /** Ends the glasses' AI voice mode: the next press starts a new question, and the camera is free. */
     fun leaveVoiceMode() = request(3, 3, ByteArray(0))
 
+    /** A request of the server's plan; false when it is not allowed or could not be written. */
+    fun send(group: Int, type: Int, payload: ByteArray): Boolean =
+        AimbPlan.mayWrite(group, type) && payload.size <= 100 && request(group, type, payload) != null
+
     /** One new photo, or null ([problem] says why). */
     suspend fun takePhoto(): ByteArray? {
         problem = null
@@ -113,9 +120,10 @@ class AimbCamera(
         waiting = true
         try {
             // They refuse the camera while their microphone is on.
-            answerTo(leaveVoiceMode())
+            if (plan.leaveVoiceFirst) answerTo(leaveVoiceMode())
+            val order = AimbPlan.hex(plan.photoRequest) ?: return fail("the server's photo request is not hex")
             for (attempt in 1..TRIES) {
-                val asked = request(1, 10, byteArrayOf(0x08, 0x01)) ?: return fail("the request could not be sent")
+                val asked = request(1, 10, order) ?: return fail("the request could not be sent")
                 val status = answerTo(asked)
                 if (status == null || status == 0) break
                 if (status !in BUSY || attempt == TRIES) return fail("the glasses refused (status $status)")
@@ -130,7 +138,7 @@ class AimbCamera(
                 val now = clock()
                 val coming = picture
                 if (coming == null) {
-                    if (now - started > START_MS) return fail("no picture within ${START_MS / 1000} s")
+                    if (now - started > plan.photoWaitMs) return fail("no picture within ${plan.photoWaitMs / 1000} s")
                 } else if (now - coming.changedAt > QUIET_MS) {
                     val missing = coming.missing()
                     if (coming.numbered && missing.isNotEmpty() && again < 2) {
@@ -231,7 +239,6 @@ class AimbCamera(
         private val BUSY = setOf(9, 10, 13)
         private const val BUSY_PAUSE_MS = 700L
         private const val ANSWER_MS = 1_500L
-        private const val START_MS = 8_000L
         private const val QUIET_MS = 1_500L
         private const val GIVE_UP_MS = 5_000L
         private const val WHOLE_MS = 25_000L

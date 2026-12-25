@@ -592,6 +592,16 @@ internal class IosAppController {
                 IosQuestionLatency.begin("wake", platformElapsedRealtimeMillis())
                 assistant.askByVoice()
             },
+            askText = { question, photo ->
+                IosBackgroundExecution.holdTurn("Glasses button", scope) { assistant.isBusy }
+                if (assistant.isBusy) assistant.stop()
+                assistant.askText(question, photo)
+            },
+            say = { text ->
+                IosBackgroundExecution.holdTurn("Glasses button", scope) { assistant.isBusy }
+                assistant.sayText(text)
+            },
+            stop = { assistant.stop() },
         )
         // Siri, Shortcuts and the Action button (CyanBridgeIntents.swift).
         IosIntentActions.register(
