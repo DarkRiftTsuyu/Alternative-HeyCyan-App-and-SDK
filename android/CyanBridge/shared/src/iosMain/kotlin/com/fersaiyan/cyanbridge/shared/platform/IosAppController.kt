@@ -295,7 +295,7 @@ internal class IosAppController {
 
     val spokenQuestions = IosSpokenQuestions(
         scope = scope,
-        glassesHooks = { pluginsRuntime.questionHooks(selectedDevice.assistantHooks).afterWakeRelease() },
+        glassesHooks = { pluginsRuntime.questionHooks(IosServerButton.withCamera(selectedDevice.assistantHooks)).afterWakeRelease() },
         output = assistantOutput,
         // The Pro audio path applies the same pre-checks to the model's [heard] line.
         localAnswers = IosLocalAnswers.answers,
@@ -308,7 +308,7 @@ internal class IosAppController {
         voice = IosAssistantVoice,
         brain = assistantBrain,
         output = assistantOutput,
-        glassesHooks = { pluginsRuntime.questionHooks(selectedDevice.assistantHooks).afterWakeRelease() },
+        glassesHooks = { pluginsRuntime.questionHooks(IosServerButton.withCamera(selectedDevice.assistantHooks)).afterWakeRelease() },
         // Speech must start within Android's 5 s after the cue, on the transcript path as on the audio path.
         settings = GlassesAssistantSettings(voiceQuestionListeningMs = IOS_QUESTION_ONSET_MS),
         spokenQuestions = spokenQuestions::flowForTurn,

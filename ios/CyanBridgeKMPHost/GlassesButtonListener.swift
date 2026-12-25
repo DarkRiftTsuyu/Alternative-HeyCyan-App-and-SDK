@@ -9,7 +9,8 @@ import UIKit
 ///   those, so this works with the screen off. IosServerButton starts the question and hears it through the glasses;
 /// - other glasses, only while the app is on screen: as a media key (iOS gives those to the app that is playing, so
 ///   silence plays in a loop), or as a raw Bluetooth message. IosServerButton decides which message is the button.
-/// Only with the user's own server (IosServerButton.isActive). It never plays over other audio and never writes to the glasses.
+/// Only with the user's own server (IosServerButton.isActive). It never plays over other audio, and only writes what
+/// IosServerButton asks for (AimbCamera: the photo for a question, the end of the microphone).
 @MainActor
 final class GlassesButtonListener: NSObject {
     static let shared = GlassesButtonListener()
@@ -25,6 +26,7 @@ final class GlassesButtonListener: NSObject {
     /// The linked glasses have the characteristic whose messages are known: no media keys, no silence.
     private var knowsButton = false
     private static let button = CBUUID(string: "C5A2")
+    private static let requests = CBUUID(string: "C5A1")
     private static let lastGlasses = "yukiButtonGlasses"
     private var scanUntil = Date.distantPast
     private var nextLook = Date.distantPast
@@ -191,6 +193,13 @@ final class GlassesButtonListener: NSObject {
         central?.connect(peripheral) // Has no time limit: iOS connects once the glasses are near, also in the background.
     }
 
+    private func connectWriter(_ peripheral: CBPeripheral, _ characteristic: CBCharacteristic) {
+        IosServerButton.shared.connectWriter { [weak peripheral] data in
+            guard let peripheral, peripheral.state == .connected else { return }
+            peripheral.writeValue(data, for: characteristic, type: .withoutResponse)
+        }
+    }
+
     private func heard(_ characteristic: String, _ data: Data) {
         let detail = characteristic + " " + data.prefix(48).map { String(format: "%02x", $0) }.joined()
         let now = Date()
@@ -226,6 +235,8 @@ extension GlassesButtonListener: @preconcurrency CBCentralManagerDelegate, @prec
         glasses = kept
         kept.delegate = self
         knowsButton = Self.hasButton(kept)
+        let known = (kept.services ?? []).flatMap { $0.characteristics ?? [] }
+        if let requests = known.first(where: { $0.uuid == Self.requests }) { connectWriter(kept, requests) }
     }
 
     private static func hasButton(_ peripheral: CBPeripheral) -> Bool {
@@ -249,6 +260,7 @@ extension GlassesButtonListener: @preconcurrency CBCentralManagerDelegate, @prec
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         report("link", "lost")
+        IosServerButton.shared.connectWriter(write: nil)
         // At once: a suspended app gets no later chance.
         if IosServerButton.shared.isActive() { link(peripheral) } else { glasses = nil }
     }
@@ -261,6 +273,7 @@ extension GlassesButtonListener: @preconcurrency CBCentralManagerDelegate, @prec
         let found = service.characteristics ?? []
         report("service", service.uuid.uuidString + ": " + found.map { "\($0.uuid.uuidString)/\($0.properties.rawValue)" }.joined(separator: " "))
         if found.contains(where: { $0.uuid == Self.button }) { knowsButton = true }
+        if let requests = found.first(where: { $0.uuid == Self.requests }) { connectWriter(peripheral, requests) }
         for one in found where one.properties.contains(.notify) || one.properties.contains(.indicate) {
             peripheral.setNotifyValue(true, for: one)
         }

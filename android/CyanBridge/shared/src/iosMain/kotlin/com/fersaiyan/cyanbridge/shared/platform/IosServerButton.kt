@@ -1,5 +1,7 @@
 package com.fersaiyan.cyanbridge.shared.platform
 
+import com.fersaiyan.cyanbridge.shared.assistant.AssistantGlassesHooks
+import com.fersaiyan.cyanbridge.shared.audio.AimbCamera
 import com.fersaiyan.cyanbridge.shared.audio.AimbMicrophone
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,7 +16,7 @@ import platform.Foundation.NSData
  * The AI button of glasses whose protocol is not known (GlassesButtonListener.swift hears it). A media key starts a voice
  * question at once; a raw Bluetooth message goes to the user's own server, `POST <base>/v1/button {"kind", "detail"}`, which
  * answers `{"ask": true}` when it is the button. AIMB glasses' own messages ([message]) are known: a press starts a question
- * that is heard through the glasses' microphone, with the screen off too. Nothing is sent unless the custom server is on and its model is "yuki".
+ * that is heard through the glasses' microphone, with the screen off too; a question about the view takes their photo ([withCamera]). Nothing is sent unless the custom server is on and its model is "yuki".
  */
 object IosServerButton {
     private const val TAG = "IosServerButton"
@@ -26,7 +28,35 @@ object IosServerButton {
     private var glasses: () -> String? = { null }
     private var askPressed: () -> Unit = { }
 
-    private val microphone = AimbMicrophone()
+    private var writer: ((NSData) -> Unit)? = null
+    private val camera = AimbCamera { bytes ->
+        val write = writer
+        write?.invoke(bytes.toNSData())
+        write != null
+    }
+    private val microphone = AimbMicrophone(camera = camera) { camera.leaveVoiceMode() }
+
+    /** What writes to the linked glasses (characteristic C5A1); null when they are gone. */
+    fun connectWriter(write: ((NSData) -> Unit)?) {
+        writer = write
+    }
+
+    private val photoHooks = IosQuestionPhotoHooks(
+        takePhoto = {
+            val started = platformElapsedRealtimeMillis()
+            report("photo", "asked")
+            camera.takePhoto().also {
+                val took = platformElapsedRealtimeMillis() - started
+                report("photo", if (it == null) "failed after $took ms: ${camera.problem}" else "${it.size} bytes in $took ms")
+            }
+        },
+        // Their microphone has to be off first.
+        photoWhileListening = false,
+    )
+
+    /** The selected glasses' [own] hooks, or AIMB glasses' camera when the app has none for them. */
+    internal fun withCamera(own: AssistantGlassesHooks): AssistantGlassesHooks =
+        if (own === AssistantGlassesHooks.None && writer != null && isActive()) photoHooks else own
 
     /** The running question came from the glasses' button: it is not followed by "Anything else?" (press again instead). */
     internal var startedTurn = false
@@ -58,7 +88,7 @@ object IosServerButton {
                 report("mic", "glasses ended it after ${microphone.soundMessages} messages")
                 true
             }
-            AimbMicrophone.Signal.SOUND, AimbMicrophone.Signal.HOUSEKEEPING -> true
+            AimbMicrophone.Signal.SOUND, AimbMicrophone.Signal.CAMERA, AimbMicrophone.Signal.HOUSEKEEPING -> true
             AimbMicrophone.Signal.UNKNOWN -> false
         }
     }

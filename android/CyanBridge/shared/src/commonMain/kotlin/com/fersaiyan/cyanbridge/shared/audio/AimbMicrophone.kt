@@ -4,16 +4,22 @@ import com.fersaiyan.cyanbridge.shared.platform.platformElapsedRealtimeMillis
 
 /**
  * The AI button and microphone of AIMB glasses (AIMB-G9, 2026-12-25). A press makes them stream their microphone on
- * characteristic C5A2 without being asked, until they stop by themselves; nothing is ever written to them.
+ * characteristic C5A2 without being asked. A question that ends before they stop by themselves tells them so ([release]),
+ * or the next press would only end this one.
  *
- * A message is "CS" 02 00, group, type, a 16-bit counter, 00 00, the payload's length (little endian) and the payload:
+ * A message is "CS", 02 (their own) or 01 (an answer), 00, group, type, a 32-bit counter, the payload's length (little endian) and the payload:
  * group 3 type 0 is the microphone's state (08 01 on, 08 02 off), group 3 type 1 is sound (08 index, 12 length, then
  * 40-byte Opus packets of 20 ms, 16 kHz mono); group 0 is housekeeping, several times a minute.
  *
  * The sound of a press is kept from its first packet, so words said before the app listens are not lost. Main thread only.
  */
-class AimbMicrophone(private val clock: () -> Long = ::platformElapsedRealtimeMillis) : PacketMicrophone {
-    enum class Signal { PRESSED, ENDED, SOUND, HOUSEKEEPING, UNKNOWN }
+class AimbMicrophone(
+    private val clock: () -> Long = ::platformElapsedRealtimeMillis,
+    /** Messages of the camera come in between; true when it took one. */
+    private val camera: AimbCamera? = null,
+    private val release: () -> Unit = {},
+) : PacketMicrophone {
+    enum class Signal { PRESSED, ENDED, SOUND, CAMERA, HOUSEKEEPING, UNKNOWN }
 
     private var partial = ByteArray(0)
     private val kept = ArrayList<ByteArray>()
@@ -21,6 +27,7 @@ class AimbMicrophone(private val clock: () -> Long = ::platformElapsedRealtimeMi
     private var press = 0
     private var takenPress = 0
     private var open = false
+    private var streaming = false
     private var pressedAt = 0L
 
     /** Sound messages of the last press. */
@@ -33,11 +40,17 @@ class AimbMicrophone(private val clock: () -> Long = ::platformElapsedRealtimeMi
     /** One Bluetooth notification; the last signal in it. */
     fun heard(bytes: ByteArray): Signal {
         partial = if (startsMessage(bytes)) bytes else if (partial.isEmpty()) return Signal.UNKNOWN else partial + bytes
-        var last = Signal.SOUND // A message still in parts is a long one, and only sound is long.
+        var last = Signal.SOUND // A message still in parts is a long one: sound or a picture.
         while (partial.size >= HEADER) {
             val end = HEADER + u8(partial, 10) + (u8(partial, 11) shl 8)
             if (partial.size < end) break
-            last = message(u8(partial, 4), u8(partial, 5), partial.copyOfRange(HEADER, end))
+            val payload = partial.copyOfRange(HEADER, end)
+            val number = (0..3).fold(0L) { all, i -> all or (u8(partial, 6 + i).toLong() shl (8 * i)) }
+            last = when {
+                camera?.heard(u8(partial, 2), u8(partial, 4), u8(partial, 5), number, payload) == true -> Signal.CAMERA
+                u8(partial, 2) != 2 -> Signal.UNKNOWN
+                else -> message(u8(partial, 4), u8(partial, 5), payload)
+            }
             partial = partial.copyOfRange(end, partial.size)
             if (partial.isNotEmpty() && !startsMessage(partial)) partial = ByteArray(0)
         }
@@ -52,13 +65,17 @@ class AimbMicrophone(private val clock: () -> Long = ::platformElapsedRealtimeMi
                 1 -> {
                     press++
                     open = true
+                    streaming = true
                     pressedAt = clock()
                     soundMessages = 0
                     kept.clear()
                     sink = null
                     Signal.PRESSED
                 }
-                2 -> Signal.ENDED
+                0, 2 -> {
+                    streaming = false
+                    Signal.ENDED
+                }
                 else -> Signal.UNKNOWN
             }
         }
@@ -86,7 +103,7 @@ class AimbMicrophone(private val clock: () -> Long = ::platformElapsedRealtimeMi
     }
 
     private fun startsMessage(bytes: ByteArray) =
-        bytes.size >= HEADER && u8(bytes, 0) == 0x43 && u8(bytes, 1) == 0x53 && u8(bytes, 2) == 0x02 && u8(bytes, 3) == 0
+        bytes.size >= HEADER && u8(bytes, 0) == 0x43 && u8(bytes, 1) == 0x53 && u8(bytes, 2) in 1..2 && u8(bytes, 3) == 0
 
     private fun u8(bytes: ByteArray, at: Int) = bytes[at].toInt() and 0xFF
 
@@ -106,6 +123,8 @@ class AimbMicrophone(private val clock: () -> Long = ::platformElapsedRealtimeMi
     override suspend fun stopBleMicrophone() {
         if (takenPress != press) return
         open = false
+        if (streaming) release()
+        streaming = false
         sink = null
         kept.clear()
     }

@@ -8,7 +8,8 @@ import kotlinx.coroutines.test.runTest
 
 class AimbMicrophoneTest {
     private var now = 0L
-    private val glasses = AimbMicrophone { now }
+    private var released = 0
+    private val glasses = AimbMicrophone({ now }) { released++ }
     private val heard = mutableListOf<ByteArray>()
 
     private fun hex(text: String) = text.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
@@ -38,6 +39,11 @@ class AimbMicrophoneTest {
         glasses.stopBleMicrophone()
         assertFalse(glasses.isAvailable)
         assertFalse(glasses.startBleMicrophone { })
+        assertEquals(0, released) // They had ended it themselves.
+        glasses.heard(on)
+        glasses.startBleMicrophone { }
+        glasses.stopBleMicrophone()
+        assertEquals(1, released)
     }
 
     @Test
