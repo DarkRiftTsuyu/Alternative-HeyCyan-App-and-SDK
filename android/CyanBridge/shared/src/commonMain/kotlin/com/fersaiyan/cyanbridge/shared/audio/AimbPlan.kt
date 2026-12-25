@@ -82,7 +82,7 @@ data class AimbPlan(
          */
         fun mayWrite(group: Int, type: Int): Boolean = when (group) {
             0 -> type in setOf(0, 1, 2, 6, 8, 9)
-            1 -> type in setOf(8, 10, 11, 12, 13, 14, 19, 20, 22)
+            1 -> type in setOf(8, 10, 11, 12, 13, 14, 15, 16, 19, 20, 22) // 15 and 16: live video on and off
             3 -> type in setOf(0, 2, 3)
             else -> false
         }

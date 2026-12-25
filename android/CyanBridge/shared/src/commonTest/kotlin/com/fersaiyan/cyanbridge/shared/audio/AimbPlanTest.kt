@@ -36,7 +36,7 @@ class AimbPlanTest {
 
     @Test
     fun dangerousRequestsAreNeverWritten() {
-        assertTrue(AimbPlan.mayWrite(1, 10))
+        for (type in listOf(10, 15, 16)) assertTrue(AimbPlan.mayWrite(1, type))
         for (type in 3..6) assertFalse(AimbPlan.mayWrite(1, type))
         for (group in listOf(-1, 2, 4, 5)) for (type in 0..30) assertFalse(AimbPlan.mayWrite(group, type))
         assertNull(AimbPlan.hex("0x"))
