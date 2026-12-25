@@ -16,7 +16,12 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-26
+    # Two kinds of Mac are asked for, because either can be sold out; the first .ipa is as good as the other.
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, macos-15]
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 120
     env:
       GITHUB_TOKEN: ${{ github.token }}
@@ -31,6 +36,10 @@ jobs:
           java-version: "17"
           cache: gradle
           cache-dependency-path: android/CyanBridge/**/*.gradle*
+      - name: Use the newest Xcode 26
+        run: |
+          ls -d /Applications/Xcode_26*.app
+          echo "DEVELOPER_DIR=$(ls -d /Applications/Xcode_26*.app | grep -vi beta | sort -V | tail -1)/Contents/Developer" >> "$GITHUB_ENV"
       - name: Fit Gradle into the runner's memory
         run: |
           xcodebuild -version
@@ -56,7 +65,7 @@ jobs:
           mkdir -p Payload && cp -R "$APP" Payload/ && zip -qry CyanBridge-Yuki.ipa Payload && ls -lh CyanBridge-Yuki.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: ipa
+          name: ipa-${{ matrix.mac }}
           path: CyanBridge-Yuki.ipa
           retention-days: 3
       - uses: actions/upload-artifact@v4
