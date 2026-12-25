@@ -46,7 +46,7 @@ internal object IosServerVoice {
     private var open = 0
     private var restUntil = 0L
 
-    private val isActive: Boolean
+    val isActive: Boolean
         get() = !IosProRouting.isActive && IosRemoteModelSettings.isActive &&
             IosRemoteModelSettings.model.equals(MODEL, ignoreCase = true)
 
@@ -108,18 +108,24 @@ internal object IosServerVoice {
 
     private suspend fun fetch(text: String): ByteArray? {
         if (platformElapsedRealtimeMillis() < restUntil) return null
+        val sound = withTimeoutOrNull(FETCH_TIMEOUT_MS) {
+            runCatching { post(http, "say", buildJsonObject { put("text", text) }.toString()) }.getOrNull()
+        }
+        if (sound == null) {
+            restUntil = platformElapsedRealtimeMillis() + REST_AFTER_FAILURE_MS
+            PlatformLogger.w(TAG, "No sound from the server")
+        }
+        return sound
+    }
+
+    /** What the custom server answers to `POST <base>/v1/[path]`; null for a refusal or an empty answer. */
+    suspend fun post(client: PlatformHttpClient, path: String, body: String): ByteArray? {
         val base = OpenAiCompatible.chatCompletionsUrl(IosRemoteModelSettings.baseUrl).removeSuffix("/chat/completions")
         val key = IosRemoteModelSettings.apiKey.trim()
         val headers = mutableMapOf("Content-Type" to "application/json; charset=utf-8")
         if (key.isNotEmpty()) headers["Authorization"] = "Bearer $key"
-        val response = withTimeoutOrNull(FETCH_TIMEOUT_MS) {
-            runCatching { http.post("$base/say", buildJsonObject { put("text", text) }.toString(), headers) }.getOrNull()
-        }
-        val sound = response?.takeIf { it.isSuccessful }?.bodyBytes?.takeIf { it.isNotEmpty() }
-        if (sound == null) {
-            restUntil = platformElapsedRealtimeMillis() + REST_AFTER_FAILURE_MS
-            PlatformLogger.w(TAG, "No sound from the server (HTTP ${response?.statusCode ?: "-"})")
-        }
-        return sound
+        val response = client.post("$base/$path", body, headers)
+        if (!response.isSuccessful) PlatformLogger.w(TAG, "/$path: HTTP ${response.statusCode}")
+        return response.takeIf { it.isSuccessful }?.bodyBytes?.takeIf { it.isNotEmpty() }
     }
 }

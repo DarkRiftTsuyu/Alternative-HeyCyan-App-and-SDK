@@ -580,6 +580,8 @@ internal class IosAppController {
         if (!IosPromptCacheBench.isRequested) IosModelResidency.install { selectedDevice.isLinked }
         IosPromptCacheBench.runIfRequested(scope)
         SharedRecordingsHooks.provider = meetingRecorder
+        // The AI button of glasses without a known protocol (GlassesButtonListener.swift).
+        IosServerButton.register(busy = { assistant.isBusy }, glasses = { bleManager.connectedDeviceMac.value })
         // Siri, Shortcuts and the Action button (CyanBridgeIntents.swift).
         IosIntentActions.register(
             IosAssistantActions(

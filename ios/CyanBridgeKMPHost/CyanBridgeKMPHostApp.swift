@@ -49,6 +49,7 @@ struct CyanBridgeKMPHostApp: App {
             ComposeView()
                 .ignoresSafeArea()
                 .onOpenURL { url in SdkGlassesSetup.handle(url: url) }
+                .onAppear { GlassesButtonListener.shared.start() }
         }
     }
 }

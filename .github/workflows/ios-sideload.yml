@@ -51,7 +51,7 @@ jobs:
           APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphoneos/CyanBridgeKMPHost.app"
           rm -rf "$APP/PlugIns"   # the lock-screen status would need an app ID of its own
           /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.darkrifttsuyu.cyanbridge" "$APP/Info.plist"
-          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName CyanBridge Yuki" "$APP/Info.plist" || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string CyanBridge Yuki" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Yuki" "$APP/Info.plist" || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Yuki" "$APP/Info.plist"
           mkdir -p Payload && cp -R "$APP" Payload/ && zip -qry CyanBridge-Yuki.ipa Payload && ls -lh CyanBridge-Yuki.ipa
       - uses: actions/upload-artifact@v4
         with:

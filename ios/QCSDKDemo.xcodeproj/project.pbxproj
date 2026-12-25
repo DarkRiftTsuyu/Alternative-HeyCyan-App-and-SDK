@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		CB7300022F00000100CB0001 /* CyanBridgeIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB7300012F00000100CB0001 /* CyanBridgeIntents.swift */; };
+		CB7400022F00000100CB0001 /* GlassesButtonListener.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB7400012F00000100CB0001 /* GlassesButtonListener.swift */; };
 		CB7300042F00000100CB0001 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = CB7300032F00000100CB0001 /* Localizable.strings */; };
 		CB7300062F00000100CB0001 /* AppShortcuts.strings in Resources */ = {isa = PBXBuildFile; fileRef = CB7300052F00000100CB0001 /* AppShortcuts.strings */; };
 		CB7100022F00000100CB0001 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = CB7100012F00000100CB0001 /* InfoPlist.strings */; };
@@ -103,6 +104,7 @@
 
 /* Begin PBXFileReference section */
 		CB7300012F00000100CB0001 /* CyanBridgeIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CyanBridgeIntents.swift; sourceTree = "<group>"; };
+		CB7400012F00000100CB0001 /* GlassesButtonListener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassesButtonListener.swift; sourceTree = "<group>"; };
 		CB7301002F00000100CB0001 /* pt-BR */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt-BR"; path = "pt-BR.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		CB7301012F00000100CB0001 /* es */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/Localizable.strings; sourceTree = "<group>"; };
 		CB7301022F00000100CB0001 /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/Localizable.strings; sourceTree = "<group>"; };
@@ -337,6 +339,7 @@
 				CB7200012F00000100CB0001 /* PrivacyInfo.xcprivacy */,
 				CB7100012F00000100CB0001 /* InfoPlist.strings */,
 				CB7300012F00000100CB0001 /* CyanBridgeIntents.swift */,
+				CB7400012F00000100CB0001 /* GlassesButtonListener.swift */,
 				CB7300032F00000100CB0001 /* Localizable.strings */,
 				CB7300052F00000100CB0001 /* AppShortcuts.strings */,
 			);
@@ -666,6 +669,7 @@
 			files = (
 				CB2000012F00000100CB0001 /* CyanBridgeKMPHostApp.swift in Sources */,
 				CB7300022F00000100CB0001 /* CyanBridgeIntents.swift in Sources */,
+				CB7400022F00000100CB0001 /* GlassesButtonListener.swift in Sources */,
 				CB2000112F00000100CB0001 /* QCSDKGlassesBridge.swift in Sources */,
 				CB4000022F00000100CB0001 /* MoyoungGlassesBridge.swift in Sources */,
 				CB4000042F00000100CB0001 /* MetaGlassesBridge.swift in Sources */,
