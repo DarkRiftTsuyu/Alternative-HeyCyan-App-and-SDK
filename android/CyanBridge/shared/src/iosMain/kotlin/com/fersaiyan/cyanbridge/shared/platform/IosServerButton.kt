@@ -4,6 +4,7 @@ import com.fersaiyan.cyanbridge.shared.assistant.AssistantGlassesHooks
 import com.fersaiyan.cyanbridge.shared.audio.AimbCamera
 import com.fersaiyan.cyanbridge.shared.audio.AimbMicrophone
 import com.fersaiyan.cyanbridge.shared.audio.AimbPlan
+import com.fersaiyan.cyanbridge.shared.devices.DeviceClass
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,6 +26,9 @@ import platform.Foundation.NSUserDefaults
 object IosServerButton {
     private const val TAG = "IosServerButton"
     private const val TIMEOUT_MS = 6_000L
+
+    /** Asked with a new photo by "What am I looking at?" and Test image. */
+    internal const val VIEW_QUESTION = "What am I looking at?"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val http = PlatformHttpClient()
@@ -52,8 +56,21 @@ object IosServerButton {
     /** What writes to the linked glasses (characteristic C5A1); null when they are gone. */
     fun connectWriter(write: ((NSData) -> Unit)?) {
         writer = write
-        if (write != null) refreshPlan()
+        if (write == null) return
+        // Also after iOS handed a kept link back, when there is no "connected".
+        report("link", "ready")
+        refreshPlan()
     }
+
+    /** AIMB glasses are linked, so their camera can be asked. */
+    internal val canTakePhoto: Boolean get() = writer != null && isActive()
+
+    /**
+     * AIMB glasses do not speak HeyCyan's protocol. Chosen as such, its SDK "attaches", and their button's questions and
+     * photos go to an SDK they never answer. So for the app they are headphones; the rest is done here.
+     */
+    internal fun classFor(name: String?, chosen: DeviceClass): DeviceClass =
+        if (name?.startsWith("AIMB", ignoreCase = true) == true) DeviceClass.GENERIC_AUDIO else chosen
 
     private val photoHooks = IosQuestionPhotoHooks(
         takePhoto = {
@@ -113,7 +130,7 @@ object IosServerButton {
 
     /** The selected glasses' [own] hooks, or AIMB glasses' camera when the app has none for them. */
     internal fun withCamera(own: AssistantGlassesHooks): AssistantGlassesHooks =
-        if (own === AssistantGlassesHooks.None && writer != null && isActive()) photoHooks else own
+        if (own === AssistantGlassesHooks.None && canTakePhoto) photoHooks else own
 
     /** The running question came from the glasses' button: it is not followed by "Anything else?" (press again instead). */
     internal var startedTurn = false
@@ -158,7 +175,7 @@ object IosServerButton {
                 true
             }
             AimbMicrophone.Signal.ENDED -> {
-                report("mic", "glasses ended it after ${microphone.soundMessages} messages")
+                report("mic", "glasses ended it after ${microphone.soundMessages} messages, " + bytes.takeLast(12).joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') })
                 true
             }
             AimbMicrophone.Signal.SOUND, AimbMicrophone.Signal.CAMERA, AimbMicrophone.Signal.HOUSEKEEPING -> true

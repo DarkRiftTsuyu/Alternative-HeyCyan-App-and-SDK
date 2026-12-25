@@ -608,7 +608,7 @@ internal class IosAppController {
             IosAssistantActions(
                 askByVoice = { handle(GlassesDashboardAction.TestVoiceQuestion) },
                 askAboutView = { handle(GlassesDashboardAction.TestImageQuestion) },
-                canTakePhoto = { selectedDevice.canTakeAiPhoto },
+                canTakePhoto = { IosServerButton.canTakePhoto || selectedDevice.canTakeAiPhoto },
                 startLive = { startGeminiLive() },
                 stopQuestion = assistant::stop,
             ),
@@ -698,9 +698,12 @@ internal class IosAppController {
             val selectedProfile = deviceProfileRepository.getAll()
                 .maxByOrNull { it.lastConnectedAt }
             applySelectedClass(
-                selectedProfile?.selectedClass
-                    ?.let { value -> DeviceClass.entries.firstOrNull { it.name == value } }
-                    ?: DeviceClass.UNKNOWN,
+                IosServerButton.classFor(
+                    selectedProfile?.advertisedName,
+                    selectedProfile?.selectedClass
+                        ?.let { value -> DeviceClass.entries.firstOrNull { it.name == value } }
+                        ?: DeviceClass.UNKNOWN,
+                ),
             )
             // Android's AutoPair reconnects the last glasses on launch; do the same here.
             val identifier = selectedProfile?.macAddress
@@ -1081,7 +1084,7 @@ internal class IosAppController {
     /** Runs a pairing chosen in [DeviceBindViewModel] for the classes the iOS host can drive. */
     private fun connect(connection: DeviceBindConnection) {
         val device = connection.device
-        when (connection.deviceClass) {
+        when (IosServerButton.classFor(device.advertisedName, connection.deviceClass)) {
             DeviceClass.META_RAYBAN -> pairMetaGlasses()
             // The Mentra SDK connects to the chosen glasses (by identifier, then name).
             DeviceClass.MENTRA_LIVE,

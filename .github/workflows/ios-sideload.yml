@@ -16,11 +16,11 @@ concurrency:
 
 jobs:
   build:
-    # Two kinds of Mac are asked for, because either can be sold out; the first .ipa is as good as the other.
+    # macos-15 has no Xcode new enough for MWDATCore.
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-26, macos-15]
+        mac: [macos-26]
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 120
     env:

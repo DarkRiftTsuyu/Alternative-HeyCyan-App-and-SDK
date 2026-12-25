@@ -137,7 +137,9 @@ internal class IosDashboardHost(
     override fun askImageQuestion() {
         if (IosAssistantSetupGate.showIfBlocked(IosQuestionKind.IMAGE) { block -> scope.launch { block() } }) return
         val device = selectedGlasses()
-        if (device.canTakeAiPhoto) {
+        if (IosServerButton.canTakePhoto) {
+            assistant.askText(IosServerButton.VIEW_QUESTION, aboutPhoto = true)
+        } else if (device.canTakeAiPhoto) {
             assistant.startPhotoQuestion { device.requestAiPhoto() }
         } else {
             updateDashboard { it.copy(agentLastError = device.aiPhotoUnavailableMessage) }
