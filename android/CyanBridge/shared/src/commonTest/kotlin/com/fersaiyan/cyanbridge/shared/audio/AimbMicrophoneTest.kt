@@ -73,4 +73,27 @@ class AimbMicrophoneTest {
         now = 30_000
         assertFalse(glasses.isAvailable)
     }
+
+    @Test
+    fun anExpectedMicrophoneOpensWithoutAPress() = runTest {
+        glasses.heard(sound(0, 9))
+        assertFalse(glasses.isAvailable)
+        glasses.expect(true)
+        assertEquals(AimbMicrophone.Signal.SOUND, glasses.heard(sound(1, 4)))
+        assertTrue(glasses.isAvailable)
+        glasses.startBleMicrophone { heard += it }
+        assertEquals(4, heard.single()[0].toInt())
+        glasses.stopBleMicrophone()
+        glasses.heard(sound(2, 5))
+        assertFalse(glasses.isAvailable)
+
+        val next = hex("435302000300200a000004000801" + "1804")
+        assertEquals(AimbMicrophone.Signal.REOPENED, glasses.heard(next))
+        glasses.expect(true)
+        assertFalse(glasses.isAvailable)
+        assertEquals(AimbMicrophone.Signal.PRESSED, glasses.heard(on))
+        assertEquals(AimbMicrophone.Signal.UNKNOWN, glasses.heard(hex("435302000300200a000004000807" + "1803")))
+        assertEquals(AimbMicrophone.Signal.ENDED, glasses.heard(hex("435302000300760100000600080218022002")))
+        assertEquals(2, glasses.endReason)
+    }
 }

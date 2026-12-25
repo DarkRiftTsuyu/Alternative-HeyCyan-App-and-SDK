@@ -44,4 +44,14 @@ class AimbPlanTest {
         assertTrue(AimbPlan.readAnswer("""{"ask":true}""").ask)
         assertFalse(AimbPlan.readAnswer("").ask)
     }
+
+    @Test
+    fun aConversationIsDescribedByTheServer() {
+        val answer = AimbPlan.readAnswer(
+            """{"steps":[{"what":"listen","ms":900,"open":[{"what":"write","group":3,"type":0,"payload":"0807"}]},{"what":"interpret","lang":"ja-JP"}],"want":["a.jpg"]}""",
+        )
+        assertEquals("0807", answer.steps[0].open.single().payload)
+        assertEquals("ja-JP", answer.steps[1].lang)
+        assertEquals(listOf("a.jpg"), answer.want)
+    }
 }

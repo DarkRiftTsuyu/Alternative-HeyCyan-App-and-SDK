@@ -94,4 +94,4 @@ jobs:
           sed -i -e 's/-Xmx8g/-Xmx5g/' -e 's/-Xmx6g/-Xmx3g/' gradle.properties
           echo "sdk.dir=$ANDROID_HOME" >> local.properties
           T=$(./gradlew -q :shared:tasks --all | grep -oE '^test[A-Za-z]*(HostTest|DebugUnitTest)\b' | head -1); echo "task $T"
-          ./gradlew ":shared:$T" --tests '*AimbMicrophoneTest*' --tests '*AimbCameraTest*' --tests '*AimbPlanTest*' --tests '*GlassesAssistantTest*' --tests '*PacketMicrophoneStreamTest*'
+          ./gradlew ":shared:$T" --tests '*AimbMicrophoneTest*' --tests '*AimbCameraTest*' --tests '*AimbPlanTest*' --tests '*AimbFilesTest*' --tests '*GlassesAssistantTest*' --tests '*PacketMicrophoneStreamTest*'

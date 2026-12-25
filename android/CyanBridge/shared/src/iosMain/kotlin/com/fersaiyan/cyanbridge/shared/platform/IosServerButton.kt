@@ -2,6 +2,7 @@ package com.fersaiyan.cyanbridge.shared.platform
 
 import com.fersaiyan.cyanbridge.shared.assistant.AssistantGlassesHooks
 import com.fersaiyan.cyanbridge.shared.audio.AimbCamera
+import com.fersaiyan.cyanbridge.shared.audio.AimbFiles
 import com.fersaiyan.cyanbridge.shared.audio.AimbMicrophone
 import com.fersaiyan.cyanbridge.shared.audio.AimbPlan
 import com.fersaiyan.cyanbridge.shared.devices.DeviceClass
@@ -9,10 +10,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 import platform.Foundation.NSData
 import platform.Foundation.NSUserDefaults
 
@@ -23,9 +31,13 @@ import platform.Foundation.NSUserDefaults
  * that is heard through the glasses' microphone, with the screen off too; a question about the view takes their photo ([withCamera]). What a message does, and which words
  * take a photo, can be changed by the server ([AimbPlan], `POST <base>/v1/glasses`) without a new build. Nothing is sent unless the custom server is on and its model is "yuki".
  */
+@OptIn(ExperimentalEncodingApi::class)
 object IosServerButton {
     private const val TAG = "IosServerButton"
     private const val TIMEOUT_MS = 6_000L
+    private const val WORDS_TIMEOUT_MS = 20_000L
+    private const val PICTURE_TIMEOUT_MS = 90_000L
+    private const val SECOND_PRESS = 2
 
     /** Asked with a new photo by "What am I looking at?" and Test image. */
     internal const val VIEW_QUESTION = "What am I looking at?"
@@ -51,7 +63,11 @@ object IosServerButton {
         write?.invoke(bytes.toNSData())
         write != null
     }
-    private val microphone = AimbMicrophone(camera = camera) { camera.leaveVoiceMode() }
+    private val microphone = AimbMicrophone(camera = camera) {
+        val steps = plan.release
+        if (steps.isEmpty()) camera.leaveVoiceMode()
+        steps.forEach { step -> AimbPlan.hex(step.payload)?.let { camera.send(step.group, step.type, it) } }
+    }
 
     /** What writes to the linked glasses (characteristic C5A1); null when they are gone. */
     fun connectWriter(write: ((NSData) -> Unit)?) {
@@ -102,23 +118,177 @@ object IosServerButton {
         }
     }
 
-    private fun askPressedNow() {
+    /** [reopened]: nobody pressed; the microphone opened again after an answer. */
+    private fun askPressedNow(reopened: Boolean = false) {
         if (com.fersaiyan.cyanbridge.shared.live.IosGeminiLive.isRunning) return
         if (IosGlassesVoiceStream.packetMicrophone == null) IosGlassesVoiceStream.packetMicrophone = microphone
         startedTurn = true
+        reopenedTurn = reopened
         askPressed()
+        watchTurn()
     }
+
+    /** The running question was not started by the user: a tone says so, and silence ends it without a word. */
+    internal var reopenedTurn = false
+        private set
+
+    private var answered = false
+    private var turnWatch: Job? = null
+
+    /** Tells the server when a question of the glasses is over, so it can let them listen again. */
+    private fun watchTurn() {
+        turnWatch?.cancel()
+        answered = false
+        turnWatch = scope.launch {
+            if (withTimeoutOrNull(3_000L) { while (!busy()) delay(50); true } == null) return@launch
+            var idle = 0L
+            while (idle < 300L) {
+                delay(50)
+                idle = if (busy()) 0L else idle + 50L
+            }
+            report("turn", if (answered) "answered" else "silent")
+        }
+    }
+
+    private var opening = false
+
+    /** Opens the glasses' microphone without a press; false when none of [step]'s requests did. */
+    private suspend fun openMicrophone(step: AimbPlan.Step): Boolean {
+        if (IosGlassesVoiceStream.packetMicrophone == null) IosGlassesVoiceStream.packetMicrophone = microphone
+        val tried = StringBuilder()
+        opening = true
+        try {
+            for (order in step.open.take(4)) {
+                val request = AimbPlan.hex(order.payload) ?: continue
+                microphone.expect(true)
+                val answer = camera.query(order.group, order.type, request)
+                val refused = answer != null && answer.size == 1 && answer[0].toInt() != 0
+                val until = platformElapsedRealtimeMillis() + order.ms.coerceIn(500L, 4_000L)
+                while (!refused && !microphone.isAvailable && platformElapsedRealtimeMillis() < until) delay(25)
+                tried.append(" ${order.group}/${order.type}:${order.payload.take(4)} " + (answer?.let(::hexOf)?.take(8)?.ifEmpty { "ok" } ?: "no answer"))
+                if (microphone.isAvailable) {
+                    report("listen", "open$tried")
+                    return true
+                }
+            }
+        } finally {
+            opening = false
+            microphone.expect(false)
+        }
+        report("listen", "refused$tried")
+        return false
+    }
+
+    private var interpreting: Job? = null
+
+    /**
+     * Someone speaks another language: the glasses' microphone stays open, every sentence goes to the server and what it
+     * answers is spoken. A press of the button, the server's "stop", silence or the time ends it.
+     */
+    private fun interpret(step: AimbPlan.Step) {
+        if (interpreting?.isActive == true) return
+        startedTurn = true
+        interpreting = scope.launch {
+            val mine = coroutineContext[Job]
+            IosBackgroundExecution.holdTurn("Interpreter", scope) { mine?.isActive == true }
+            val sentences = Channel<String>(Channel.UNLIMITED)
+            var stopped = false
+            val speaker = launch {
+                for (sentence in sentences) {
+                    for (next in ask("words", sentence).steps) when (next.what) {
+                        "say" -> {
+                            while (busy()) delay(100)
+                            say(next.text)
+                            delay(100)
+                            while (busy()) delay(100)
+                        }
+                        "stop" -> stopped = true
+                    }
+                }
+            }
+            var why = "button"
+            try {
+                why = if (!openMicrophone(step)) "microphone refused" else IosVoiceQuestion.interpret(
+                    language = step.lang.ifBlank { "ja-JP" },
+                    maxMs = step.ms.coerceIn(30_000L, 3_600_000L),
+                    reopen = { openMicrophone(step) },
+                    speaking = { busy() },
+                    stopped = { stopped },
+                    heard = { sentences.trySend(it) },
+                )
+            } finally {
+                speaker.cancel()
+                sentences.close()
+                report("interpret", "ended: $why")
+            }
+        }
+    }
+
+    private var fetching = false
+
+    /** Tells the server which pictures are on the glasses and sends it those it asks for. Nothing on them is changed. */
+    private suspend fun sendFiles() {
+        if (fetching) return
+        fetching = true
+        try {
+            val paused = { busy() || interpreting?.isActive == true }
+            while (paused()) delay(250)
+            val pictures = camera.files.list(AimbFiles.PICTURES) ?: return report("files", "failed: ${camera.files.problem}")
+            val answer = AimbPlan.readAnswer(post("files", buildJsonObject {
+                putJsonArray("files") {
+                    pictures.forEach { picture ->
+                        addJsonObject {
+                            put("name", picture.name)
+                            put("size", picture.size)
+                        }
+                    }
+                }
+            }))
+            for (name in answer.want.filter { wanted -> pictures.any { it.name == wanted } }.take(5)) {
+                val started = platformElapsedRealtimeMillis()
+                val bytes = camera.files.fetch(name, paused) ?: return report("files", "failed: ${camera.files.problem}")
+                report("files", "read ${bytes.size} bytes in ${platformElapsedRealtimeMillis() - started} ms")
+                sendPicture(name, bytes)
+            }
+        } finally {
+            fetching = false
+        }
+    }
+
+    private suspend fun sendPicture(name: String, bytes: ByteArray) {
+        post("photo", buildJsonObject {
+            put("name", name)
+            put("photo", Base64.encode(bytes))
+        }, PICTURE_TIMEOUT_MS)
+    }
+
+    /** A new photo for the server, when nobody is asking something. */
+    private suspend fun sendNewPhoto() {
+        if (busy() || interpreting?.isActive == true) return
+        val bytes = camera.takePhoto() ?: return report("photo", "failed: ${camera.problem}")
+        sendPicture("", bytes)
+    }
+
+    private fun hexOf(bytes: ByteArray) = bytes.joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
 
     private fun run(steps: List<AimbPlan.Step>, about: String) {
         if (steps.isEmpty()) return
         scope.launch {
             for (step in steps.take(MAX_STEPS)) when (step.what) {
                 "ask" -> askPressedNow()
-                "question" -> { startedTurn = true; askText(step.text, step.photo) }
+                "question" -> { startedTurn = true; reopenedTurn = false; askText(step.text, step.photo); watchTurn() }
                 "say" -> { startedTurn = true; say(step.text) }
                 "stop" -> stop()
                 "wait" -> delay(step.ms.coerceIn(0L, 10_000L))
                 "report" -> report("rule", about)
+                "listen" -> if (!busy() && interpreting?.isActive != true && openMicrophone(step)) askPressedNow(reopened = true)
+                "interpret" -> interpret(step)
+                "files" -> sendFiles()
+                "photo" -> sendNewPhoto()
+                "query" -> {
+                    val answer = AimbPlan.hex(step.payload)?.let { camera.query(step.group, step.type, it) }
+                    report("answer", "${step.group}/${step.type} ${answer?.let(::hexOf) ?: "none"}")
+                }
                 "write" -> {
                     val sent = AimbPlan.hex(step.payload)?.let { camera.send(step.group, step.type, it) } ?: false
                     if (!sent) report("rule", "not written: ${step.group}/${step.type}")
@@ -161,6 +331,12 @@ object IosServerButton {
         if (!isActive()) return true
         val bytes = data.toKotlinBytes()
         val signal = microphone.heard(bytes)
+        interpreting?.takeIf { it.isActive }?.let { running ->
+            if (signal == AimbMicrophone.Signal.PRESSED || (signal == AimbMicrophone.Signal.ENDED && microphone.endReason == SECOND_PRESS)) {
+                running.cancel()
+                return true
+            }
+        }
         if (signal == AimbMicrophone.Signal.PRESSED) {
             report("press", IosBackgroundExecution.describe())
             refreshPlan()
@@ -172,6 +348,11 @@ object IosServerButton {
         return when (signal) {
             AimbMicrophone.Signal.PRESSED -> {
                 askPressedNow()
+                true
+            }
+            AimbMicrophone.Signal.REOPENED -> {
+                // By themselves, for the next question; an opening the app asked for is waited for where it was asked.
+                if (!opening && !busy() && interpreting?.isActive != true) askPressedNow(reopened = true)
                 true
             }
             AimbMicrophone.Signal.ENDED -> {
@@ -200,6 +381,7 @@ object IosServerButton {
     /** The server also writes what was asked and answered in the user's own chat; it leaves out what it answered itself. */
     internal fun said(question: String, answer: String) {
         if (!isActive()) return
+        answered = true
         scope.launch {
             runCatching {
                 withTimeoutOrNull(TIMEOUT_MS) {
@@ -212,18 +394,21 @@ object IosServerButton {
         }
     }
 
+    private suspend fun post(path: String, body: JsonObject, timeoutMs: Long = TIMEOUT_MS): String =
+        runCatching { withTimeoutOrNull(timeoutMs) { IosServerVoice.post(http, path, body.toString()) } }.getOrNull()?.decodeToString().orEmpty()
+
+    /** What the server answers to a report. */
+    private suspend fun ask(kind: String, detail: String): AimbPlan.Answer = AimbPlan.readAnswer(
+        post("button", buildJsonObject {
+            put("kind", kind)
+            put("detail", detail)
+        }, if (kind == "words") WORDS_TIMEOUT_MS else TIMEOUT_MS),
+    )
+
     fun report(kind: String, detail: String) {
         if (!isActive()) return
         scope.launch {
-            val answer = runCatching {
-                withTimeoutOrNull(TIMEOUT_MS) {
-                    IosServerVoice.post(http, "button", buildJsonObject {
-                        put("kind", kind)
-                        put("detail", detail)
-                    }.toString())
-                }
-            }.getOrNull()?.decodeToString().orEmpty()
-            val reply = AimbPlan.readAnswer(answer)
+            val reply = ask(kind, detail)
             if (reply.steps.isNotEmpty()) run(reply.steps, detail) else if (kind == "ble" && reply.ask) ask("Bluetooth")
         }
     }

@@ -16,6 +16,8 @@ data class AimbPlan(
     val photoRequest: String = "0801",
     val leaveVoiceFirst: Boolean = true,
     val photoWaitMs: Long = 8_000L,
+    /** Requests ("write" steps) that end a question, instead of leaving the AI voice mode. */
+    val release: List<Step> = emptyList(),
     /** The first rule that fits a message replaces what the app does for it. No steps: nothing happens. */
     val rules: List<Rule> = emptyList(),
 ) {
@@ -25,7 +27,11 @@ data class AimbPlan(
 
     /**
      * [what]: "ask" (listen for a question), "question" ([text], with [photo] about a new photo), "say" ([text]), "stop",
-     * "write" ([group], [type], [payload] as hex; only [mayWrite]), "wait" ([ms]), "report" (the server answers with more steps).
+     * "write" ([group], [type], [payload] as hex; only [mayWrite]), "query" (the same, and the server is told the answer),
+     * "wait" ([ms]), "report" (the server answers with more steps).
+     * "listen": the microphone opens again without a press; the requests in [open] are tried until it does, [ms] each.
+     * "interpret": the same, but it stays open and the server is told every sentence, recognised in [lang], for up to [ms].
+     * "files": the server is told which pictures are on the glasses and gets those it wants. "photo": it gets a new one.
      */
     @Serializable
     data class Step(
@@ -36,11 +42,13 @@ data class AimbPlan(
         val type: Int = -1,
         val payload: String = "",
         val ms: Long = 0L,
+        val open: List<Step> = emptyList(),
+        val lang: String = "",
     )
 
-    /** What a server answers to a report. */
+    /** What a server answers to a report; [want]: the names of the pictures it wants. */
     @Serializable
-    data class Answer(val ask: Boolean = false, val steps: List<Step> = emptyList())
+    data class Answer(val ask: Boolean = false, val steps: List<Step> = emptyList(), val want: List<String> = emptyList())
 
     /** True or false when a word list decides about [question]; null leaves it to the app. */
     fun wantsPhoto(question: String): Boolean? = when {
@@ -51,7 +59,7 @@ data class AimbPlan(
 
     /** The steps for a message, or null when no rule is about it. Sound and pictures are never looked at. */
     fun stepsFor(message: ByteArray): List<Step>? {
-        if (rules.isEmpty() || message.size !in 12..64) return null
+        if (rules.isEmpty() || message.size !in 12..256) return null
         if (message[4].toInt() == 3 && message[5].toInt() in listOf(1, 5)) return null
         val hex = message.joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
         return rules.firstOrNull { fits(it.message, hex) }?.steps

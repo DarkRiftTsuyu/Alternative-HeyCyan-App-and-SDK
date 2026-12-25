@@ -516,6 +516,8 @@ object IosVoiceQuestion {
         if (pressed) {
             // The user already speaks: the button opened the microphone.
             IosServerButton.report("sound", if (IosChatPlatform.isSessionActive) "ready" else "refused ${IosChatPlatform.lastActivationError}")
+            // Or nobody pressed and it opened again: the tone says so.
+            if (IosServerButton.reopenedTurn) playListeningTone()
         } else {
             if (LISTENING_TONE && playListeningTone()) delay(TONE_MS + TONE_TO_CUE_MS)
             if (cue != null) speakCueInBackground(cue) else delay(BACKGROUND_CUE_TAIL_MS)
@@ -603,8 +605,96 @@ object IosVoiceQuestion {
         }
     }
 
+    /**
+     * Someone speaks [language] for a while: the glasses' microphone (already open) stays open and every sentence goes to
+     * [heard]. What is said while [speaking] is not listened to, it is the translation. Returns why it ended.
+     */
+    internal suspend fun interpret(
+        language: String,
+        maxMs: Long,
+        reopen: suspend () -> Boolean,
+        speaking: () -> Boolean,
+        stopped: () -> Boolean,
+        heard: (String) -> Unit,
+    ): String {
+        if (!requestSpeechAuthorization()) return "speech recognition is not allowed"
+        val recognizer = SFSpeechRecognizer(locale = NSLocale(localeIdentifier = language))
+        if (!recognizer.isAvailable()) return "no recognition for $language"
+        IosRecordingGuard.usePlaybackRoute()
+        val started = platformElapsedRealtimeMillis()
+        var words: LiveWords? = null
+        var wordsSince = 0L
+        var lastSound = started
+        var lastSentence = started
+        var deafUntil = started
+
+        suspend fun take() {
+            val spoken = words ?: return
+            // What comes meanwhile belongs to the next sentence.
+            words = null
+            spoken.finish(INTERPRET_FINAL_MS)
+            if (spoken.onDeviceUnavailable) onDeviceRecognitionUnavailable = true
+            spoken.cancel()
+            if (spoken.text.isBlank()) return
+            lastSentence = platformElapsedRealtimeMillis()
+            heard(spoken.text)
+        }
+        try {
+            playListeningTone()
+            while (true) {
+                val opened = IosGlassesVoiceStream.openContinuous { bytes ->
+                    lastSound = platformElapsedRealtimeMillis()
+                    if (lastSound >= deafUntil) {
+                        val listening = words ?: LiveWords(recognizer, onDevice = !onDeviceRecognitionUnavailable, question = false).also {
+                            words = it
+                            wordsSince = lastSound
+                        }
+                        listening.append(
+                            ShortArray(bytes.size / 2) { i -> ((bytes[2 * i].toInt() and 0xFF) or (bytes[2 * i + 1].toInt() shl 8)).toShort() },
+                        )
+                    }
+                }
+                if (!opened) return "no sound"
+                lastSound = platformElapsedRealtimeMillis()
+                while (platformElapsedRealtimeMillis() - lastSound < STREAM_END_MS) {
+                    delay(50L)
+                    val now = platformElapsedRealtimeMillis()
+                    if (stopped()) return "asked to stop"
+                    if (now - started > maxMs) return "time"
+                    if (now - lastSentence > INTERPRET_QUIET_MS) return "silence"
+                    if (speaking()) {
+                        // Its echo reaches the glasses a little later.
+                        deafUntil = now + INTERPRET_ECHO_MS
+                        take()
+                        continue
+                    }
+                    val listening = words ?: continue
+                    if (listening.pausedFor(INTERPRET_PAUSE_MS) || now - wordsSince > INTERPRET_PIECE_MS) take()
+                }
+                // The glasses stopped after a pause.
+                take()
+                IosGlassesVoiceStream.closeContinuous()
+                delay(200L)
+                if (stopped()) return "asked to stop"
+                if (!reopen()) return "microphone refused"
+            }
+        } finally {
+            IosGlassesVoiceStream.closeContinuous()
+            words?.cancel()
+            tonePlayer?.stop()
+            tonePlayer = null
+        }
+    }
+
+    private const val INTERPRET_PAUSE_MS = 800L
+    private const val INTERPRET_FINAL_MS = 700L
+    private const val INTERPRET_ECHO_MS = 400L
+    /** Apple's recognition takes about a minute at a time. */
+    private const val INTERPRET_PIECE_MS = 45_000L
+    private const val INTERPRET_QUIET_MS = 180_000L
+
     /** SFSpeech fed with 16 kHz samples while they arrive. */
-    private class LiveWords(recognizer: SFSpeechRecognizer, onDevice: Boolean) {
+    private class LiveWords(recognizer: SFSpeechRecognizer, onDevice: Boolean, question: Boolean = true) {
         private val request = SFSpeechAudioBufferRecognitionRequest().apply {
             shouldReportPartialResults = true
             if (onDevice && recognizer.supportsOnDeviceRecognition) requiresOnDeviceRecognition = true
@@ -627,7 +717,7 @@ object IosVoiceQuestion {
                 if (text.isEmpty()) IosQuestionLatency.step("first live words")
                 text = heard
                 lastTextAt = platformElapsedRealtimeMillis()
-                IosQuestionPhotoPrefetch.onPartial(heard)
+                if (question) IosQuestionPhotoPrefetch.onPartial(heard)
             }
             if (error != null && error.domain == "kLSRErrorDomain" && error.code == 201L) onDeviceUnavailable = true
             if (result?.isFinal() == true || error != null) ended = true

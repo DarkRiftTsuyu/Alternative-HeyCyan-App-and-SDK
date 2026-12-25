@@ -8,7 +8,7 @@ import kotlinx.coroutines.delay
  * numbered pieces: group 3 type 4 announces it (or takes it back), type 5 is a piece, type 6 the end with its CRC-32.
  *
  * For a photo four requests are written (characteristic C5A1): leave the AI voice mode, take an AI photo, send these pieces
- * again, picture received; the user's server may add those of [AimbPlan.mayWrite]. Main thread only.
+ * again, picture received; the user's server may add those of [AimbPlan.mayWrite], and [AimbFiles] reads files. Main thread only.
  */
 class AimbCamera(
     private val clock: () -> Long = ::platformElapsedRealtimeMillis,
@@ -26,7 +26,7 @@ class AimbCamera(
     }
 
     private var sequence = 0
-    private val replies = HashMap<Long, Int>()
+    private val replies = HashMap<Long, ByteArray>()
     private var picture: Picture? = null
     private var waiting = false
     private var finished: ByteArray? = null
@@ -43,13 +43,13 @@ class AimbCamera(
     fun heard(kind: Int, group: Int, type: Int, number: Long, payload: ByteArray): Boolean {
         if (kind == REPLY) {
             if (replies.size > 50) replies.clear()
-            replies[number] = if (payload.isEmpty()) 0 else payload[0].toInt() and 0xFF
+            replies[number] = payload
             return true
         }
         if (group != 3 || type !in 4..6) return false
         // A picture nobody asked for is not kept.
         if (!waiting) return true
-        val fields = fields(payload)
+        val fields = AimbFields(payload)
         when (type) {
             4 -> {
                 val action = fields.number(1) ?: 0L
@@ -111,6 +111,15 @@ class AimbCamera(
     fun send(group: Int, type: Int, payload: ByteArray): Boolean =
         AimbPlan.mayWrite(group, type) && payload.size <= 100 && request(group, type, payload) != null
 
+    /** The same, with the glasses' whole answer; null when there was none. */
+    suspend fun query(group: Int, type: Int, payload: ByteArray): ByteArray? =
+        if (AimbPlan.mayWrite(group, type) && payload.size <= 100) replyTo(request(group, type, payload), ANSWER_MS) else null
+
+    /** The files on the glasses, only to read them. */
+    val files = AimbFiles { type, payload ->
+        if (type in FILE_REQUESTS && payload.size <= 200) replyTo(request(5, type, payload), FILE_ANSWER_MS) else null
+    }
+
     /** One new photo, or null ([problem] says why). */
     suspend fun takePhoto(): ByteArray? {
         problem = null
@@ -167,13 +176,16 @@ class AimbCamera(
         return null
     }
 
-    private suspend fun answerTo(number: Long?): Int? {
+    /** The status an answer starts with; 0 is yes. */
+    private suspend fun answerTo(number: Long?): Int? = replyTo(number, ANSWER_MS)?.let { if (it.isEmpty()) 0 else it[0].toInt() and 0xFF }
+
+    private suspend fun replyTo(number: Long?, waitMs: Long): ByteArray? {
         if (number == null) return null
         var waited = 0L
-        while (waited < ANSWER_MS) {
+        while (waited < waitMs) {
             replies.remove(number)?.let { return it }
-            delay(25)
-            waited += 25
+            delay(10)
+            waited += 10
         }
         return null
     }
@@ -189,48 +201,6 @@ class AimbCamera(
         return if (write(head + payload)) sequence.toLong() else null
     }
 
-    private class Fields(val numbers: Map<Int, Long>, val blocks: Map<Int, ByteArray>) {
-        fun number(field: Int) = numbers[field]
-        fun bytes(field: Int) = blocks[field]
-    }
-
-    /** The protobuf fields of a message; what cannot be read is left out. */
-    private fun fields(bytes: ByteArray): Fields {
-        val numbers = HashMap<Int, Long>()
-        val blocks = HashMap<Int, ByteArray>()
-        var at = 0
-        fun next(): Long {
-            var value = 0L
-            var shift = 0
-            while (at < bytes.size && shift < 64) {
-                val one = bytes[at++].toInt() and 0xFF
-                value = value or ((one and 0x7F).toLong() shl shift)
-                if (one < 0x80) break
-                shift += 7
-            }
-            return value
-        }
-        while (at < bytes.size) {
-            val tag = next().toInt()
-            when (tag and 7) {
-                0 -> numbers[tag ushr 3] = next() and 0xFFFFFFFFL
-                2 -> {
-                    val size = next()
-                    if (size < 0 || size > bytes.size - at) break
-                    blocks[tag ushr 3] = bytes.copyOfRange(at, at + size.toInt())
-                    at += size.toInt()
-                }
-                5 -> {
-                    if (bytes.size - at < 4) break
-                    numbers[tag ushr 3] = (0..3).fold(0L) { all, i -> all or ((bytes[at + i].toLong() and 0xFF) shl (8 * i)) }
-                    at += 4
-                }
-                else -> break
-            }
-        }
-        return Fields(numbers, blocks)
-    }
-
     companion object {
         const val REPLY = 1
         private const val MAX_PIECES = 65_536L
@@ -239,6 +209,9 @@ class AimbCamera(
         private val BUSY = setOf(9, 10, 13)
         private const val BUSY_PAUSE_MS = 700L
         private const val ANSWER_MS = 1_500L
+        /** List, open, read, close. Not 3 (write) and 6 (delete). */
+        private val FILE_REQUESTS = setOf(0, 1, 2, 4)
+        private const val FILE_ANSWER_MS = 4_000L
         private const val QUIET_MS = 1_500L
         private const val GIVE_UP_MS = 5_000L
         private const val WHOLE_MS = 25_000L
@@ -254,12 +227,13 @@ class AimbCamera(
         }
 
         internal fun crc32(bytes: ByteArray): Long {
-            var crc = 0xFFFFFFFFL
-            for (byte in bytes) {
-                crc = crc xor (byte.toLong() and 0xFF)
-                repeat(8) { crc = if (crc and 1L != 0L) (crc shr 1) xor 0xEDB88320L else crc shr 1 }
-            }
-            return crc xor 0xFFFFFFFFL
+            var crc = -1
+            for (byte in bytes) crc = (crc ushr 8) xor crcTable[(crc xor byte.toInt()) and 0xFF]
+            return crc.inv().toLong() and 0xFFFFFFFFL
+        }
+
+        private val crcTable = IntArray(256) { start ->
+            (1..8).fold(start) { value, _ -> if (value and 1 != 0) (value ushr 1) xor 0xEDB88320.toInt() else value ushr 1 }
         }
     }
 }

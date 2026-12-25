@@ -63,9 +63,16 @@ internal object IosAssistantVoice : AssistantVoice {
 
     /** The voice shortcut dialogue: its questions play on the route that is up (the glasses' HFP after listening). */
     override fun notHeardCue(): String =
-        if (IosVoiceQuestion.permissionMissing) IosSpokenTexts(platformLanguageTag()).speechPermission else super.notHeardCue()
+        when {
+            IosVoiceQuestion.permissionMissing -> IosSpokenTexts(platformLanguageTag()).speechPermission
+            // The glasses listened again by themselves after an answer: silence needs no words.
+            IosServerButton.startedTurn && IosServerButton.reopenedTurn -> ""
+            else -> super.notHeardCue()
+        }
 
-    override suspend fun speakAndWait(text: String) = IosChatPlatform.speak(text)
+    override suspend fun speakAndWait(text: String) {
+        if (text.isNotBlank()) IosChatPlatform.speak(text)
+    }
 
     override suspend fun listenFor(initialTimeoutMs: Long, maxDurationMs: Long): String? =
         IosVoiceQuestion.ask(initialTimeoutMs, maxDurationMs, dialogue = true)

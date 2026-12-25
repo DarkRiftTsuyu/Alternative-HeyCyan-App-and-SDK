@@ -8,7 +8,7 @@ import com.fersaiyan.cyanbridge.shared.platform.platformElapsedRealtimeMillis
  * or the next press would only end this one.
  *
  * A message is "CS", 02 (their own) or 01 (an answer), 00, group, type, a 32-bit counter, the payload's length (little endian) and the payload:
- * group 3 type 0 is the microphone's state (08 01 on, 08 02 off), group 3 type 1 is sound (08 index, 12 length, then
+ * group 3 type 0 is the microphone's state (08 01 on, 08 02 off, 08 04 and 08 07 on because the app asked), group 3 type 1 is sound (08 index, 12 length, then
  * 40-byte Opus packets of 20 ms, 16 kHz mono); group 0 is housekeeping, several times a minute.
  *
  * The sound of a press is kept from its first packet, so words said before the app listens are not lost. Main thread only.
@@ -19,7 +19,8 @@ class AimbMicrophone(
     private val camera: AimbCamera? = null,
     private val release: () -> Unit = {},
 ) : PacketMicrophone {
-    enum class Signal { PRESSED, ENDED, SOUND, CAMERA, HOUSEKEEPING, UNKNOWN }
+    /** [REOPENED]: it opened without a press, after [expect] or for the next question of a conversation. */
+    enum class Signal { PRESSED, REOPENED, ENDED, SOUND, CAMERA, HOUSEKEEPING, UNKNOWN }
 
     private var partial = ByteArray(0)
     private val kept = ArrayList<ByteArray>()
@@ -29,6 +30,28 @@ class AimbMicrophone(
     private var open = false
     private var streaming = false
     private var pressedAt = 0L
+    private var expected = false
+
+    /** Why the glasses ended it the last time: 2 is a second press, 3 and 4 are silence; 0 when they did not say. */
+    var endReason = 0
+        private set
+
+    /** The app asks for the microphone now ([yes]), so sound without a press is a question too. */
+    fun expect(yes: Boolean) {
+        expected = yes
+        if (yes) open = false
+    }
+
+    private fun opened() {
+        press++
+        open = true
+        streaming = true
+        pressedAt = clock()
+        soundMessages = 0
+        kept.clear()
+        sink = null
+        expected = false
+    }
 
     /** Sound messages of the last press. */
     var soundMessages = 0
@@ -61,19 +84,22 @@ class AimbMicrophone(
         if (group == 0) return Signal.HOUSEKEEPING
         if (group != 3 || payload.size < 2 || u8(payload, 0) != 0x08) return Signal.UNKNOWN
         if (type == 0) {
+            val fields = AimbFields(payload)
             return when (u8(payload, 1)) {
                 1 -> {
-                    press++
-                    open = true
-                    streaming = true
-                    pressedAt = clock()
-                    soundMessages = 0
-                    kept.clear()
-                    sink = null
-                    Signal.PRESSED
+                    // The user's own press (trigger 2) wins from an expected opening.
+                    val byItself = fields.number(3) == NEXT_QUESTION || (expected && fields.number(3) != BUTTON)
+                    opened()
+                    if (byItself) Signal.REOPENED else Signal.PRESSED
                 }
-                0, 2 -> {
+                4, 7 -> {
+                    if (!expected) return Signal.UNKNOWN
+                    opened()
+                    Signal.REOPENED
+                }
+                0, 2, 6, 9 -> {
                     streaming = false
+                    endReason = (fields.number(4) ?: 0L).toInt()
                     Signal.ENDED
                 }
                 else -> Signal.UNKNOWN
@@ -81,6 +107,7 @@ class AimbMicrophone(
         }
         if (type != 1) return Signal.UNKNOWN
         val packets = sound(payload) ?: return Signal.SOUND
+        if (!open && expected) opened()
         if (!open) return Signal.SOUND
         soundMessages++
         val listener = sink
@@ -131,6 +158,9 @@ class AimbMicrophone(
 
     private companion object {
         const val HEADER = 12
+        /** What opened it. */
+        const val BUTTON = 2L
+        const val NEXT_QUESTION = 4L
         const val PRESS_LIFETIME_MS = 20_000L
         /** 20 s of 80 ms messages. */
         const val MAX_KEPT = 250
