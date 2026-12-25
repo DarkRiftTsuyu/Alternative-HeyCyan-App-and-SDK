@@ -161,7 +161,12 @@ object IosServerButton {
             for (order in step.open.take(4)) {
                 val request = AimbPlan.hex(order.payload) ?: continue
                 microphone.expect(true)
-                val answer = camera.query(order.group, order.type, request)
+                var answer = camera.query(order.group, order.type, request)
+                for (again in 1..2) {
+                    if (answer?.singleOrNull()?.toInt() !in AimbCamera.BUSY || microphone.isAvailable) break
+                    delay(500)
+                    answer = camera.query(order.group, order.type, request)
+                }
                 val refused = answer != null && answer.size == 1 && answer[0].toInt() != 0
                 val until = platformElapsedRealtimeMillis() + order.ms.coerceIn(500L, 4_000L)
                 while (!refused && !microphone.isAvailable && platformElapsedRealtimeMillis() < until) delay(25)
@@ -281,7 +286,11 @@ object IosServerButton {
                 "stop" -> stop()
                 "wait" -> delay(step.ms.coerceIn(0L, 10_000L))
                 "report" -> report("rule", about)
-                "listen" -> if (!busy() && interpreting?.isActive != true && openMicrophone(step)) askPressedNow(reopened = true)
+                "listen" -> {
+                    // A press meanwhile has started its own question.
+                    val opened = !busy() && interpreting?.isActive != true && openMicrophone(step)
+                    if (opened && !busy()) askPressedNow(reopened = true)
+                }
                 "interpret" -> interpret(step)
                 "files" -> sendFiles()
                 "photo" -> sendNewPhoto()

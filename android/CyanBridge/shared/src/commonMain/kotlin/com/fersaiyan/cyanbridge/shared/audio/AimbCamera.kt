@@ -206,7 +206,7 @@ class AimbCamera(
         private const val MAX_PIECES = 65_536L
         private const val TRIES = 4
         /** Another task, not ready, busy. */
-        private val BUSY = setOf(9, 10, 13)
+        internal val BUSY = setOf(9, 10, 13)
         private const val BUSY_PAUSE_MS = 700L
         private const val ANSWER_MS = 1_500L
         /** List, open, read, close. Not 3 (write) and 6 (delete). */
