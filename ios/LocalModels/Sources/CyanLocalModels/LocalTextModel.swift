@@ -212,14 +212,6 @@ public enum LocalModelLoader {
         guard let runtime = LocalModelRuntime.forFile(path) else {
             throw LocalModelError.unsupportedFile((path as NSString).lastPathComponent)
         }
-        let gpu = useGpu && gpuAvailable
-        switch runtime {
-        case .llamaCpp:
-            return try await Task.detached(priority: .userInitiated) {
-                try LlamaTextModel(path: path, useGpu: gpu, contextTokens: contextTokens)
-            }.value
-        case .liteRtLm:
-            return try await LiteRtTextModel.load(path: path, useGpu: gpu, contextTokens: contextTokens, cacheDir: cacheDir)
-        }
+        throw LocalModelError.loadFailed("this build has no on-device models (\(runtime.rawValue))")
     }
 }

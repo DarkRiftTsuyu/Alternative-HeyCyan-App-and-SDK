@@ -408,7 +408,10 @@ object IosChatPlatform {
     }
 
     /** Queues one utterance; AVSpeechSynthesizer plays queued utterances back to back. */
-    fun enqueueSpeech(text: String) {
+    fun enqueueSpeech(text: String) = enqueueSpeech(text, answer = false)
+
+    /** [answer]: part of an answer, which may wait for the server's voice ([IosServerVoice]); a short cue may not. */
+    fun enqueueSpeech(text: String, answer: Boolean) {
         if (text.isBlank()) return
         // Reconfiguring the session between streamed chunks renegotiated the Bluetooth link
         // (a click on the glasses that ate the next words): keep whichever speech route is set
@@ -421,6 +424,24 @@ object IosChatPlatform {
         ) {
             useSpeechPlaybackRoute()
         }
+        speechDelegate.pending++
+        speechDelegate.progress++
+        if (IosServerVoice.take(text, answer)) return
+        speakCounted(text)
+    }
+
+    internal val synthesizerSpeaking: Boolean get() = synthesizer.speaking
+
+    /** A piece of [IosServerVoice] is on its way or playing: not stalled. */
+    internal fun speechProgress() {
+        speechDelegate.progress++
+    }
+
+    internal fun serverSpeechEnded() = speechDelegate.utteranceEnded()
+
+    /** Says [text] with the synthesizer; the caller has already counted it as pending. */
+    internal fun speakCounted(text: String) {
+        val session = AVAudioSession.sharedInstance()
         val utterance = AVSpeechUtterance.speechUtteranceWithString(text)
         // Android AssistantSpeaker speaks in the app language (ImageQuestionPreferences.appLanguageTag), not the
         // phone's: the in-app choice, else the iPhone's preferred language (platformLanguageTag).
@@ -429,8 +450,6 @@ object IosChatPlatform {
                 ?: AVSpeechSynthesisVoice.voiceWithLanguage(language.substringBefore('-'))
         }
         synthesizer.delegate = speechDelegate
-        speechDelegate.pending++
-        speechDelegate.progress++
         PlatformLogger.i(
             "IosSpeech",
             "queued (${speechDelegate.pending} pending, route ${session.category}, ${IosBackgroundExecution.stateName}): ${text.take(40)}",
@@ -645,6 +664,7 @@ object IosChatPlatform {
     }
 
     fun stopSpeaking() {
+        IosServerVoice.stop()
         synthesizer.stopSpeakingAtBoundary(AVSpeechBoundary.AVSpeechBoundaryImmediate)
     }
 
@@ -675,7 +695,7 @@ private class SpeechDelegate : NSObject(), AVSpeechSynthesizerDelegateProtocol {
     var progress = 0L
     val idleWaiters = mutableListOf<() -> Unit>()
 
-    private fun utteranceEnded() {
+    fun utteranceEnded() {
         progress++
         pending = maxOf(0, pending - 1)
         if (pending == 0) notifyIdle()

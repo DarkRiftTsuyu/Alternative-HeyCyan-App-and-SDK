@@ -1155,13 +1155,13 @@ class IosStreamingSpeech(
         // Chunks wait until beforeFirstChunk finished, so glasses state sounds never overlap speech.
         val opened = gate
         if (opened != null && opened.isCompleted) {
-            IosChatPlatform.enqueueSpeech(chunk)
+            IosChatPlatform.enqueueSpeech(chunk, answer = true)
         } else {
             pendingChunks += chunk
             if (opened == null) {
                 gate = scope.launch {
                     runCatching { beforeFirstChunk() }
-                    pendingChunks.forEach(IosChatPlatform::enqueueSpeech)
+                    pendingChunks.forEach { IosChatPlatform.enqueueSpeech(it, answer = true) }
                     pendingChunks.clear()
                 }
             }
