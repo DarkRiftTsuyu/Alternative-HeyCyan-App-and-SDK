@@ -197,6 +197,21 @@ object IosServerButton {
         IosIntentActions.run(IosIntentActions.ASK) { }
     }
 
+    /** The server also writes what was asked and answered in the user's own chat; it leaves out what it answered itself. */
+    internal fun said(question: String, answer: String) {
+        if (!isActive()) return
+        scope.launch {
+            runCatching {
+                withTimeoutOrNull(TIMEOUT_MS) {
+                    IosServerVoice.post(http, "said", buildJsonObject {
+                        put("q", question)
+                        put("a", answer)
+                    }.toString())
+                }
+            }
+        }
+    }
+
     fun report(kind: String, detail: String) {
         if (!isActive()) return
         scope.launch {

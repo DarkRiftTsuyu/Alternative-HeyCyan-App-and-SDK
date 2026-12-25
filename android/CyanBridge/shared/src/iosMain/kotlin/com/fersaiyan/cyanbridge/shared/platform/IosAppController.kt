@@ -282,6 +282,7 @@ internal class IosAppController {
 
         override suspend fun saveAnswer(question: String, answer: String, photo: ByteArray?) {
             showAnswerOnGlasses(answer)
+            IosServerButton.said(question, answer)
             saveGlassesAnswer(question, answer, photo)
         }
     }
