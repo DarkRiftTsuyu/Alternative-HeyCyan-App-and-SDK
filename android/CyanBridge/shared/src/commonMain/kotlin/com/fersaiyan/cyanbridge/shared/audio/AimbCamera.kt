@@ -109,11 +109,11 @@ class AimbCamera(
 
     /** A request of the server's plan; false when it is not allowed or could not be written. */
     fun send(group: Int, type: Int, payload: ByteArray): Boolean =
-        AimbPlan.mayWrite(group, type) && payload.size <= 100 && request(group, type, payload) != null
+        AimbPlan.mayWrite(group, type, payload.size) && request(group, type, payload) != null
 
     /** The same, with the glasses' whole answer; null when there was none. */
     suspend fun query(group: Int, type: Int, payload: ByteArray): ByteArray? =
-        if (AimbPlan.mayWrite(group, type) && payload.size <= 100) replyTo(request(group, type, payload), ANSWER_MS) else null
+        if (AimbPlan.mayWrite(group, type, payload.size)) replyTo(request(group, type, payload), ANSWER_MS) else null
 
     /** The files on the glasses, only to read them. */
     val files = AimbFiles { type, payload ->

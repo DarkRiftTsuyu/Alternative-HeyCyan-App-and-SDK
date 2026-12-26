@@ -77,12 +77,13 @@ data class AimbPlan(
         fun readAnswer(text: String): Answer = runCatching { json.decodeFromString(Answer.serializer(), text) }.getOrDefault(Answer())
 
         /**
-         * The requests a server may have written. Left out for good, because they cannot be undone from here: restart,
-         * power off, factory reset, forgetting the phone, deleting files, firmware and factory tests.
+         * The requests a server may have written. Left out for good, because they cannot be undone from here: restart (1/3),
+         * factory reset (1/5), forgetting the phone (1/6), deleting files, firmware and factory tests. Power off (1/4) is
+         * allowed, but only as the maker's SDK sends it, without a payload: the user has to turn the glasses on again by hand.
          */
-        fun mayWrite(group: Int, type: Int): Boolean = when (group) {
+        fun mayWrite(group: Int, type: Int, size: Int = 0): Boolean = size <= 100 && when (group) {
             0 -> type in setOf(0, 1, 2, 6, 8, 9)
-            1 -> type in setOf(8, 10, 11, 12, 13, 14, 15, 16, 19, 20, 22) // 15 and 16: live video on and off
+            1 -> (type == 4 && size == 0) || type in setOf(8, 10, 11, 12, 13, 14, 15, 16, 19, 20, 22) // 15 and 16: live video on and off
             3 -> type in setOf(0, 2, 3)
             else -> false
         }
