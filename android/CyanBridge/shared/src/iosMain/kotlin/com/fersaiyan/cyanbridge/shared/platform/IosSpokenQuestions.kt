@@ -256,7 +256,11 @@ internal class QuestionLatencyTracker(
 
 /** The app's tracker; every line goes to [ASSISTANT_TAG] (main thread only, like the assistant). */
 internal object IosQuestionLatency {
-    val tracker = QuestionLatencyTracker(::platformElapsedRealtimeMillis) { PlatformLogger.i(ASSISTANT_TAG, it) }
+    val tracker = QuestionLatencyTracker(::platformElapsedRealtimeMillis) {
+        PlatformLogger.i(ASSISTANT_TAG, it)
+        // The user's own server (model "yuki") also gets each timing line, so a slow answer can be traced to a step.
+        IosServerButton.report("latency", it.take(380))
+    }
 
     fun begin(trigger: String, at: Long = platformElapsedRealtimeMillis()) = tracker.begin(trigger, at)
 
